@@ -1,0 +1,120 @@
+{
+  "suite_name": "ossd-skills",
+  "version": "2.0.0",
+  "license": "MIT",
+  "repository": "https://github.com/viridian-devx/ossd-skills",
+  "python_min_version": "3.10",
+  "skills": [
+    {
+      "name": "ossd-framework-distiller",
+      "category": "learning-distillation",
+      "stage": "Pre-Unit / Reading",
+      "languages": ["zh", "en"],
+      "entrypoint": "skills/ossd-framework-distiller/SKILL.md",
+      "references": [
+        "skills/ossd-framework-distiller/references/ktca-rubric-guide.md",
+        "skills/ossd-framework-distiller/references/subject-profiles.md"
+      ],
+      "templates": [
+        "skills/ossd-framework-distiller/templates/output-card-template.md"
+      ],
+      "examples": [
+        "skills/ossd-framework-distiller/examples/mhf4u-sample-output.md"
+      ],
+      "scripts": [
+        "skills/ossd-framework-distiller/scripts/extract_material.py"
+      ],
+      "optional_dependencies": ["pypdf", "python-pptx", "python-docx"],
+      "modes": ["Standard KTCA", "Rubric Reverse-Mapping", "Rubric-Only Planning"],
+      "summary": "Distills lengthy OSSD unit notes, slides, and rubrics into Big Ideas, KTCA/KICA scoring maps, bilingual glossaries, and Level 4 self-checks."
+    },
+    {
+      "name": "ossd-quiz-trap-trainer",
+      "category": "exam-prep",
+      "stage": "Pre-Quiz / Unit Test",
+      "languages": ["zh", "en"],
+      "entrypoint": "skills/ossd-quiz-trap-trainer/SKILL.md",
+      "references": [
+        "skills/ossd-quiz-trap-trainer/references/trap-question-patterns.md"
+      ],
+      "templates": [],
+      "examples": [],
+      "scripts": [],
+      "optional_dependencies": [],
+      "modes": ["Ladder Drill (3-5 Qs)", "Wrong-Answer Variant Repair"],
+      "summary": "Interactive OSSD trap-question drill that hides answers until attempted, classifies reasoning breakpoints, and generates isomorphic variants."
+    },
+    {
+      "name": "ossd-lab-error-analyst",
+      "category": "stem-labs",
+      "stage": "Lab Drafting / Review",
+      "languages": ["zh", "en"],
+      "entrypoint": "skills/ossd-lab-error-analyst/SKILL.md",
+      "references": [
+        "skills/ossd-lab-error-analyst/references/science-lab-standards.md"
+      ],
+      "templates": [],
+      "examples": [
+        "skills/ossd-lab-error-analyst/examples/sch4u-calorimetry-error-review.md"
+      ],
+      "scripts": [],
+      "optional_dependencies": [],
+      "modes": ["Variable & Hypothesis Audit", "Error Direction Analysis", "Calculation/SigFig Check"],
+      "summary": "Replaces vague 'human error' excuses with systematic/random error direction analysis, Percent Error consistency checks, and sig-fig/pH audits."
+    },
+    {
+      "name": "ossd-voice-polisher",
+      "category": "writing-coach",
+      "stage": "Draft Revision",
+      "languages": ["en", "zh"],
+      "entrypoint": "skills/ossd-voice-polisher/SKILL.md",
+      "references": [
+        "skills/ossd-voice-polisher/references/natural-style-checklist.md"
+      ],
+      "templates": [],
+      "examples": [],
+      "scripts": [],
+      "optional_dependencies": [],
+      "modes": ["Light Proofread", "Balanced Polish"],
+      "summary": "Coaching-oriented English draft polisher calibrated to Grade 11-12 OSSD Communication standards and ESL literal-translation fixes."
+    },
+    {
+      "name": "de-ai-style-editor",
+      "category": "editorial-quality",
+      "stage": "Post-Draft Editing",
+      "languages": ["zh", "en"],
+      "entrypoint": "skills/de-ai-style-editor/SKILL.md",
+      "references": [
+        "skills/de-ai-style-editor/references/ai-tells-catalog.md"
+      ],
+      "templates": [],
+      "examples": [
+        "skills/de-ai-style-editor/examples/zh-en-before-after.md"
+      ],
+      "scripts": [
+        "skills/de-ai-style-editor/scripts/scan_ai_tells.py"
+      ],
+      "optional_dependencies": [],
+      "modes": ["Structural + Lexical Two-Pass Edit", "Before/After Quantitative Compare", "Custom Rule Gate"],
+      "summary": "Bilingual structural and lexical de-AI editor focused on human readability, shipped with a zero-dependency scanner supporting diff, custom rules, and CI exit codes."
+    },
+    {
+      "name": "ossd-rubric-pregrader",
+      "category": "submission-qa",
+      "stage": "Pre-Submission Audit",
+      "languages": ["zh", "en"],
+      "entrypoint": "skills/ossd-rubric-pregrader/SKILL.md",
+      "references": [
+        "skills/ossd-rubric-pregrader/references/level4-audit-matrix.md"
+      ],
+      "templates": [],
+      "examples": [
+        "skills/ossd-rubric-pregrader/examples/eng4u-pregrade-snapshot.md"
+      ],
+      "scripts": [],
+      "optional_dependencies": [],
+      "modes": ["Rubric-Aligned Pre-Grade", "Generic KTCA/KICA Pre-Grade"],
+      "summary": "Pre-submission Level 1-4 audit against teacher rubrics and Ontario KTCA/KICA criteria, prioritizing high-payoff edits without ghostwriting."
+    }
+  ]
+}

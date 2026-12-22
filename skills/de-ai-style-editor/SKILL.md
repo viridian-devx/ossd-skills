@@ -33,7 +33,9 @@ description: >-
 运行 [scripts/scan_ai_tells.py](./scripts/scan_ai_tells.py) 快速定位高危用词与结构信号（纯 Python 标准库，零外部依赖）：
 - Windows：`python scripts/scan_ai_tells.py "path/to/draft.md"`
 - macOS / Linux：`python3 scripts/scan_ai_tells.py "path/to/draft.md"`
-- 也可通过管道直接检测剪贴板/标准输入：`... | python scripts/scan_ai_tells.py -`（加 `--json` 可输出结构化结果）。
+- 标准输入 / 结构化输出：`... | python scripts/scan_ai_tells.py - --json`
+- 改前/改后指标对比：`python scripts/scan_ai_tells.py --compare before.md after.md`
+- 团队/课程自定义词表与门禁：`python scripts/scan_ai_tells.py draft.md --rules custom.json --max-tells 3`（超限返回退出码 `2`）
 
 ### Step 2：确认语言、文体与目标语气
 1. 自动识别语言（`中文` / `英文` / `中英混排`）与文体（说明文档 / 报告 / 评论 / 邮件 / 学术草稿 / 故事）。

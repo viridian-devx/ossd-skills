@@ -1,10 +1,12 @@
-"""Unit tests for scripts/extract_material.py (stdlib unittest)."""
+"""Unit tests for skills/ossd-framework-distiller/scripts/extract_material.py (stdlib unittest)."""
 
 from __future__ import annotations
 
-import io
 from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -29,6 +31,11 @@ class TestTextCleaning(unittest.TestCase):
         cleaned = em.clean_text(raw)
         self.assertEqual(cleaned, "Definition of flux with soft hyphen\n\nSecond line")
 
+    def test_clean_text_supports_custom_strip_pattern(self) -> None:
+        raw = "Custom School Banner\nReal lesson content\n"
+        cleaned = em.clean_text(raw, extra_patterns=[re.compile(r"Custom School Banner")])
+        self.assertEqual(cleaned, "Real lesson content")
+
     def test_remove_repeated_chrome_strips_common_headers(self) -> None:
         header = "MHF4U - Unit 2 Rational Functions | Ontario Virtual School"
         pages = [
@@ -47,7 +54,7 @@ class TestTextCleaning(unittest.TestCase):
 
 
 class TestFileExtractors(unittest.TestCase):
-    def test_extract_html_preserves_structure_and_skips_chrome(self) -> None:
+    def test_extract_html_preserves_structure_and_markdown_table(self) -> None:
         sample_html = """<!doctype html>
         <html>
           <head><title>Lesson</title><style>.x { color: red; }</style></head>
@@ -72,13 +79,14 @@ class TestFileExtractors(unittest.TestCase):
         self.assertIn("# Unit 1: Functions", md)
         self.assertIn("Core idea & scope.", md)
         self.assertIn("- Domain", md)
-        self.assertIn("Category | Focus", md)
-        self.assertIn("K | Definitions", md)
+        self.assertIn("| Category | Focus |", md)
+        self.assertIn("| --- | --- |", md)
+        self.assertIn("| K | Definitions |", md)
         self.assertNotIn("console.log", md)
         self.assertNotIn("Grades", md)
         self.assertNotIn("Copyright D2L", md)
 
-    def test_extract_docx_preserves_order_and_headings(self) -> None:
+    def test_extract_docx_preserves_order_headings_bullets_and_tables(self) -> None:
         import docx
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,6 +94,7 @@ class TestFileExtractors(unittest.TestCase):
             doc = docx.Document()
             doc.add_heading("Assignment Brief", level=1)
             doc.add_paragraph("Intro paragraph before rubric.")
+            doc.add_paragraph("Required citation style", style="List Bullet")
             table = doc.add_table(rows=2, cols=2)
             table.cell(0, 0).text = "Criteria"
             table.cell(0, 1).text = "Level 4"
@@ -97,9 +106,11 @@ class TestFileExtractors(unittest.TestCase):
             md, _ = em.extract_file(p)
 
         idx_intro = md.index("Intro paragraph before rubric.")
-        idx_table = md.index("Criteria | Level 4")
+        idx_table = md.index("| Criteria | Level 4 |")
         idx_after = md.index("Submission notes after rubric.")
         self.assertIn("# Assignment Brief", md)
+        self.assertIn("- Required citation style", md)
+        self.assertIn("| --- | --- |", md)
         self.assertLess(idx_intro, idx_table)
         self.assertLess(idx_table, idx_after)
 
@@ -128,6 +139,36 @@ class TestFileExtractors(unittest.TestCase):
         self.assertIn("[Speaker Notes]", md_with_notes)
         self.assertIn("Teacher exam hint", md_with_notes)
         self.assertNotIn("Teacher exam hint", md_no_notes)
+
+    def test_extract_blank_pdf_triggers_ocr_warning_and_fail_flag(self) -> None:
+        from pypdf import PdfWriter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "scan.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=200, height=200)
+            with p.open("wb") as fh:
+                writer.write(fh)
+
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            with redirect_stdout(out_buf), redirect_stderr(err_buf):
+                rc = em.main([str(p), "--fail-on-warning"])
+            self.assertEqual(rc, 2)
+            self.assertIn("扫描版", err_buf.getvalue())
+
+    def test_cli_json_and_strip_pattern(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "notes.txt"
+            p.write_text("WATERMARK 2026\nActual physics formula F = ma\n", encoding="utf-8")
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = em.main([str(p), "--json", "--strip-pattern", r"WATERMARK\s+\d{4}"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(out_buf.getvalue())
+            self.assertEqual(payload["file_count"], 1)
+            self.assertNotIn("WATERMARK", payload["files"][0]["content"])
+            self.assertIn("F = ma", payload["files"][0]["content"])
+            self.assertEqual(len(payload["files"][0]["sha256_prefix"]), 16)
 
     def test_cli_multi_file_stats_and_max_chars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

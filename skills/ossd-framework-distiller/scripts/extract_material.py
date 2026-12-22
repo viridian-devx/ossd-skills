@@ -1,26 +1,29 @@
 #!/usr/bin/env python3
 """
-extract_material.py — OSSD 课件文本清洗与提取工具
+extract_material.py — OSSD 课件文本清洗与提取工具 (Enterprise CLI)
 
 支持从本地 .pdf / .pptx / .docx / .html / .htm / .txt / .md 文件中提取干净的 Markdown 文本，
-自动去除多余空行、页码、常见网课平台（Brightspace / D2L / OVS / VHS）重复页眉页脚噪音，
-保留 DOCX 阅读顺序（段落与 Rubric 表格交错）、PPTX 组合图形与演讲者备注、HTML 标题/列表/表格结构。
+自动去除多余空行、页码、常见网课平台（Brightspace / D2L / OVS / VHS 等）重复页眉页脚噪音，
+保留 DOCX 阅读顺序（段落与 Rubric 表格交错）、Markdown 表格分隔符、列表缩进、
+PPTX 组合图形与演讲者备注、HTML 标题/列表/表格结构。
 
 用法:
-    python scripts/extract_material.py path/to/unit_notes.pdf
-    python scripts/extract_material.py notes.pdf rubric.docx -o cleaned_pack.md --stats
-    python scripts/extract_material.py slides.pptx --no-notes -o cleaned_slides.md
+    python scripts/extract_material.py unit_notes.pdf --stats
+    python scripts/extract_material.py notes.pdf rubric.docx -o cleaned.md --stats
+    python scripts/extract_material.py notes.pdf --json --strip-pattern "School Watermark"
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter
+import hashlib
 from html.parser import HTMLParser
+import json
 from pathlib import Path
 import re
 import sys
-from typing import Iterable
+from typing import Any, Iterable
 
 
 NOISE_PATTERNS = [
@@ -73,16 +76,34 @@ def _read_text_with_fallback(path: Path) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _format_markdown_table(rows: list[list[str]]) -> list[str]:
+    clean_rows = [r for r in rows if any(c.strip() for c in r)]
+    if not clean_rows:
+        return []
+    width = max(len(r) for r in clean_rows)
+    padded = [
+        [c.replace("|", "\\|").strip() for c in r] + [""] * (width - len(r))
+        for r in clean_rows
+    ]
+    out = ["| " + " | ".join(padded[0]) + " |"]
+    if len(padded) >= 2:
+        out.append("| " + " | ".join(["---"] * width) + " |")
+        for row in padded[1:]:
+            out.append("| " + " | ".join(row) + " |")
+    return out
+
+
 def normalize_text(raw: str) -> str:
     return raw.translate(LIGATURE_MAP).replace("\r\n", "\n").replace("\r", "\n")
 
 
-def clean_text(raw: str) -> str:
-    """去除常见页码、版权页脚、无意义空白行并规整连字字符。"""
+def clean_text(raw: str, extra_patterns: list[re.Pattern[str]] | None = None) -> str:
+    """去除常见页码、版权页脚、自定义水印正则、无意义空白行并规整连字字符。"""
+    patterns = NOISE_PATTERNS + (extra_patterns or [])
     lines: list[str] = []
     for line in normalize_text(raw).split("\n"):
         stripped = re.sub(r"[ \t]+", " ", line).strip()
-        if stripped and any(pat.match(stripped) for pat in NOISE_PATTERNS):
+        if stripped and any(pat.search(stripped) if pat not in NOISE_PATTERNS else pat.match(stripped) for pat in patterns):
             continue
         lines.append(stripped)
 
@@ -103,7 +124,6 @@ def remove_repeated_chrome(pages: list[str], min_pages: int = 4, ratio: float = 
     for page in pages:
         unique_lines = {ln.strip() for ln in page.split("\n") if ln.strip()}
         for ln in unique_lines:
-            # 排除可能是正常重复标签的极短行或 Markdown 标题/表格
             if 4 <= len(ln) <= 140 and not ln.startswith(("#", "|", "- ")):
                 line_doc_freq[ln] += 1
 
@@ -130,7 +150,9 @@ class _MarkdownHTMLParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._skip_depth = 0
         self._chunks: list[str] = []
+        self._in_table = False
         self._in_cell = False
+        self._table_rows: list[list[str]] = []
         self._current_row: list[str] = []
         self._current_cell: list[str] = []
         self._list_depth = 0
@@ -154,6 +176,9 @@ class _MarkdownHTMLParser(HTMLParser):
             self._ensure_newline()
             indent = "  " * max(0, self._list_depth - 1)
             self._chunks.append(f"{indent}- ")
+        elif tag == "table":
+            self._in_table = True
+            self._table_rows = []
         elif tag == "tr":
             self._current_row = []
         elif tag in {"td", "th"}:
@@ -193,9 +218,19 @@ class _MarkdownHTMLParser(HTMLParser):
             self._in_cell = False
         elif tag == "tr":
             if any(self._current_row):
-                self._ensure_newline()
-                self._chunks.append(" | ".join(self._current_row) + "\n")
+                if self._in_table:
+                    self._table_rows.append(self._current_row)
+                else:
+                    self._ensure_newline()
+                    self._chunks.append(" | ".join(self._current_row) + "\n")
             self._current_row = []
+        elif tag == "table" and self._in_table:
+            md_lines = _format_markdown_table(self._table_rows)
+            if md_lines:
+                self._ensure_blank_line()
+                self._chunks.append("\n".join(md_lines) + "\n\n")
+            self._table_rows = []
+            self._in_table = False
 
     def handle_data(self, data: str) -> None:
         if self._skip_depth:
@@ -220,11 +255,11 @@ class _MarkdownHTMLParser(HTMLParser):
         else:
             self._chunks.append("\n\n")
 
-    def get_markdown(self) -> str:
-        return clean_text("".join(self._chunks))
+    def get_markdown(self, extra_patterns: list[re.Pattern[str]] | None = None) -> str:
+        return clean_text("".join(self._chunks), extra_patterns=extra_patterns)
 
 
-def extract_pdf(path: Path) -> tuple[str, list[str]]:
+def extract_pdf(path: Path, extra_patterns: list[re.Pattern[str]] | None = None) -> tuple[str, dict[str, Any]]:
     try:
         from pypdf import PdfReader
     except ImportError as exc:
@@ -232,9 +267,17 @@ def extract_pdf(path: Path) -> tuple[str, list[str]]:
 
     warnings: list[str] = []
     reader = PdfReader(str(path))
-    raw_pages: list[str] = []
-    for page in reader.pages:
-        raw_pages.append(clean_text(page.extract_text() or ""))
+    if reader.is_encrypted:
+        try:
+            decrypted = reader.decrypt("")
+        except Exception:
+            decrypted = 0
+        if not decrypted:
+            raise RuntimeError(f"PDF 文件已加密且需要密码: {path.name}，请先解除密码后重试。")
+
+    raw_pages_uncleaned = [page.extract_text() or "" for page in reader.pages]
+    raw_chars = sum(len(p) for p in raw_pages_uncleaned)
+    raw_pages = [clean_text(p, extra_patterns=extra_patterns) for p in raw_pages_uncleaned]
 
     cleaned_pages, removed = remove_repeated_chrome(raw_pages)
     if removed:
@@ -251,13 +294,17 @@ def extract_pdf(path: Path) -> tuple[str, list[str]]:
             f"警告: {path.name} 平均每页可提取文本极少 ({total_chars} 字符 / {len(reader.pages)} 页)，"
             "可能是扫描版或纯图片 PDF，建议先 OCR 或提供清晰截图。"
         )
-    return "\n\n".join(chunks), warnings
+    return "\n\n".join(chunks), {
+        "units": len(reader.pages),
+        "unit_label": "pages",
+        "raw_chars": raw_chars,
+        "warnings": warnings,
+    }
 
 
 def _extract_shape_lines(shapes: Iterable[object]) -> list[str]:
     texts: list[str] = []
     for shape in shapes:
-        # 递归处理组合图形（GroupShape），防止漏掉示意图里的标注
         sub_shapes = getattr(shape, "shapes", None)
         if sub_shapes is not None:
             texts.extend(_extract_shape_lines(sub_shapes))
@@ -268,14 +315,18 @@ def _extract_shape_lines(shapes: Iterable[object]) -> list[str]:
             if text:
                 texts.append(text)
         if getattr(shape, "has_table", False):
-            for row in shape.table.rows:
-                cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-                if any(cells):
-                    texts.append(" | ".join(cells))
+            rows = [[c.text.strip().replace("\n", " ") for c in row.cells] for row in shape.table.rows]
+            md_table = _format_markdown_table(rows)
+            if md_table:
+                texts.append("\n".join(md_table))
     return texts
 
 
-def extract_pptx(path: Path, include_notes: bool = True) -> tuple[str, list[str]]:
+def extract_pptx(
+    path: Path,
+    include_notes: bool = True,
+    extra_patterns: list[re.Pattern[str]] | None = None,
+) -> tuple[str, dict[str, Any]]:
     try:
         from pptx import Presentation
     except ImportError as exc:
@@ -283,6 +334,7 @@ def extract_pptx(path: Path, include_notes: bool = True) -> tuple[str, list[str]
 
     warnings: list[str] = []
     prs = Presentation(str(path))
+    raw_slides_uncleaned: list[str] = []
     raw_slides: list[str] = []
 
     for slide in prs.slides:
@@ -291,7 +343,9 @@ def extract_pptx(path: Path, include_notes: bool = True) -> tuple[str, list[str]
             notes_frame = slide.notes_slide.notes_text_frame
             if notes_frame and notes_frame.text.strip():
                 texts.append(f"[Speaker Notes]\n{notes_frame.text.strip()}")
-        raw_slides.append(clean_text("\n".join(texts)))
+        joined = "\n".join(texts)
+        raw_slides_uncleaned.append(joined)
+        raw_slides.append(clean_text(joined, extra_patterns=extra_patterns))
 
     cleaned_slides, removed = remove_repeated_chrome(raw_slides)
     if removed:
@@ -302,7 +356,12 @@ def extract_pptx(path: Path, include_notes: bool = True) -> tuple[str, list[str]
         for idx, content in enumerate(cleaned_slides, start=1)
         if content
     ]
-    return "\n\n".join(chunks), warnings
+    return "\n\n".join(chunks), {
+        "units": len(prs.slides),
+        "unit_label": "slides",
+        "raw_chars": sum(len(s) for s in raw_slides_uncleaned),
+        "warnings": warnings,
+    }
 
 
 def _iter_docx_blocks(doc: object) -> Iterable[tuple[str, object]]:
@@ -326,12 +385,15 @@ def _format_docx_paragraph(paragraph: object) -> str:
     match = re.match(r"^Heading\s+([1-6])$", style_name, re.IGNORECASE)
     if match:
         return f"{'#' * int(match.group(1))} {text}"
-    if style_name.lower() == "title":
+    lower = style_name.lower()
+    if lower == "title":
         return f"# {text}"
+    if "list bullet" in lower:
+        return f"- {text}"
     return text
 
 
-def extract_docx(path: Path) -> tuple[str, list[str]]:
+def extract_docx(path: Path, extra_patterns: list[re.Pattern[str]] | None = None) -> tuple[str, dict[str, Any]]:
     try:
         import docx
     except ImportError as exc:
@@ -339,54 +401,112 @@ def extract_docx(path: Path) -> tuple[str, list[str]]:
 
     doc = docx.Document(str(path))
     parts: list[str] = []
+    raw_chars = 0
     for kind, block in _iter_docx_blocks(doc):
         if kind == "p":
+            raw_chars += len(block.text)
             formatted = _format_docx_paragraph(block)
             if formatted:
                 parts.append(formatted)
         else:
-            table_lines: list[str] = []
-            for row in block.rows:
-                cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-                if any(cells):
-                    table_lines.append(" | ".join(cells))
-            if table_lines:
-                parts.append("\n".join(table_lines))
-    return clean_text("\n\n".join(parts)), []
+            rows = [[c.text.strip().replace("\n", " ") for c in row.cells] for row in block.rows]
+            raw_chars += sum(len(cell) for row in rows for cell in row)
+            md_table = _format_markdown_table(rows)
+            if md_table:
+                parts.append("\n".join(md_table))
+    return clean_text("\n\n".join(parts), extra_patterns=extra_patterns), {
+        "units": len(parts),
+        "unit_label": "blocks",
+        "raw_chars": raw_chars,
+        "warnings": [],
+    }
 
 
-def extract_html(path: Path) -> tuple[str, list[str]]:
+def extract_html(path: Path, extra_patterns: list[re.Pattern[str]] | None = None) -> tuple[str, dict[str, Any]]:
     raw = _read_text_with_fallback(path)
     parser = _MarkdownHTMLParser()
     parser.feed(raw)
     parser.close()
-    return parser.get_markdown(), []
+    return parser.get_markdown(extra_patterns=extra_patterns), {
+        "units": 1,
+        "unit_label": "document",
+        "raw_chars": len(raw),
+        "warnings": [],
+    }
 
 
-def extract_file(path: Path, include_notes: bool = True) -> tuple[str, list[str]]:
+def extract_file_with_meta(
+    path: Path,
+    include_notes: bool = True,
+    extra_patterns: list[re.Pattern[str]] | None = None,
+) -> dict[str, Any]:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return extract_pdf(path)
-    if suffix == ".pptx":
-        return extract_pptx(path, include_notes=include_notes)
-    if suffix == ".docx":
-        return extract_docx(path)
-    if suffix in {".html", ".htm"}:
-        return extract_html(path)
-    if suffix in {".txt", ".md"}:
-        return clean_text(_read_text_with_fallback(path)), []
-    raise ValueError(f"暂不支持的文件格式: {suffix}（支持: .pdf / .pptx / .docx / .html / .htm / .txt / .md）")
+        content, meta = extract_pdf(path, extra_patterns=extra_patterns)
+    elif suffix == ".pptx":
+        content, meta = extract_pptx(path, include_notes=include_notes, extra_patterns=extra_patterns)
+    elif suffix == ".docx":
+        content, meta = extract_docx(path, extra_patterns=extra_patterns)
+    elif suffix in {".html", ".htm"}:
+        content, meta = extract_html(path, extra_patterns=extra_patterns)
+    elif suffix in {".txt", ".md"}:
+        raw = _read_text_with_fallback(path)
+        content = clean_text(raw, extra_patterns=extra_patterns)
+        meta = {"units": 1, "unit_label": "document", "raw_chars": len(raw), "warnings": []}
+    else:
+        raise ValueError(f"暂不支持的文件格式: {suffix}（支持: .pdf / .pptx / .docx / .html / .htm / .txt / .md）")
+
+    raw_chars = int(meta["raw_chars"])
+    cleaned_chars = len(content)
+    reduction_pct = round(max(0.0, (raw_chars - cleaned_chars) / raw_chars * 100), 1) if raw_chars > 0 else 0.0
+    sha256 = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+    return {
+        "file": path.name,
+        "format": suffix.lstrip("."),
+        "sha256_prefix": sha256,
+        "units": meta["units"],
+        "unit_label": meta["unit_label"],
+        "raw_chars": raw_chars,
+        "cleaned_chars": cleaned_chars,
+        "reduction_pct": reduction_pct,
+        "warnings": meta["warnings"],
+        "content": content,
+    }
+
+
+def extract_file(
+    path: Path,
+    include_notes: bool = True,
+    extra_patterns: list[re.Pattern[str]] | None = None,
+) -> tuple[str, list[str]]:
+    """兼容旧版调用签名，返回 (cleaned_markdown, warnings)。"""
+    result = extract_file_with_meta(path, include_notes=include_notes, extra_patterns=extra_patterns)
+    return result["content"], result["warnings"]
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="提取并清洗 OSSD 课程课件（PDF/PPTX/DOCX/HTML/TXT/MD）为干净 Markdown。"
+        description="提取并清洗 OSSD 课程课件（PDF/PPTX/DOCX/HTML/TXT/MD）为干净 Markdown 或 JSON。"
     )
-    parser.add_argument("input_files", nargs="+", type=Path, help="待提取的课件文件路径（支持同时传入多个文件，如讲义 + Rubric）")
-    parser.add_argument("-o", "--output", type=Path, help="输出 Markdown 文件路径（默认输出到终端）")
+    parser.add_argument(
+        "input_files",
+        nargs="+",
+        type=Path,
+        help="待提取的课件文件路径（支持同时传入多个文件，如讲义 + Rubric）",
+    )
+    parser.add_argument("-o", "--output", type=Path, help="输出文件路径（默认输出到终端）")
     parser.add_argument("--no-notes", action="store_true", help="提取 PPTX 时忽略演讲者备注（Speaker Notes）")
-    parser.add_argument("--stats", action="store_true", help="向 stderr 输出提取字符数、行数与去噪提示")
-    parser.add_argument("--max-chars", type=int, default=0, help="限制输出最大字符数（0 表示不截断）")
+    parser.add_argument(
+        "--strip-pattern",
+        action="append",
+        default=[],
+        help="附加自定义去噪正则（可多次传入，用于移除特定学校页眉水印）",
+    )
+    parser.add_argument("--json", action="store_true", help="以结构化 JSON 输出提取结果与压缩元数据")
+    parser.add_argument("--stats", action="store_true", help="向 stderr 输出提取字符数、去噪比例与告警")
+    parser.add_argument("--max-chars", type=int, default=0, help="限制最终输出最大字符数（0 表示不截断）")
+    parser.add_argument("--fail-on-warning", action="store_true", help="出现扫描件告警等提示时返回非零退出码 (2)")
     return parser
 
 
@@ -395,7 +515,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    sections: list[str] = []
+    try:
+        extra_patterns = [re.compile(p, re.IGNORECASE) for p in args.strip_pattern]
+    except re.error as exc:
+        print(f"错误: 无效的正则表达式 --strip-pattern: {exc}", file=sys.stderr)
+        return 1
+
+    records: list[dict[str, Any]] = []
     all_warnings: list[str] = []
 
     for input_file in args.input_files:
@@ -407,31 +533,52 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         try:
-            result, warnings = extract_file(input_file, include_notes=not args.no_notes)
+            rec = extract_file_with_meta(
+                input_file,
+                include_notes=not args.no_notes,
+                extra_patterns=extra_patterns,
+            )
         except Exception as exc:
             print(f"提取失败 ({input_file.name}): {exc}", file=sys.stderr)
             return 1
 
-        all_warnings.extend(warnings)
-        header = f"# Extracted Material: {input_file.name}\n\n"
-        body = result if result else "_(未提取到可见文本)_"
-        sections.append(f"{header}{body}")
+        records.append(rec)
+        all_warnings.extend(rec["warnings"])
 
-    output_text = "\n\n---\n\n".join(sections) + "\n"
-    original_len = len(output_text)
-    if args.max_chars and args.max_chars > 0 and len(output_text) > args.max_chars:
-        output_text = (
-            output_text[: args.max_chars].rstrip()
-            + f"\n\n> [截断提示] 原文共 {original_len} 字符，已按 --max-chars={args.max_chars} 截取前段。\n"
-        )
+    if args.json:
+        output_text = json.dumps(
+            {
+                "file_count": len(records),
+                "total_raw_chars": sum(r["raw_chars"] for r in records),
+                "total_cleaned_chars": sum(r["cleaned_chars"] for r in records),
+                "files": records,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ) + "\n"
+    else:
+        sections = []
+        for rec in records:
+            body = rec["content"] if rec["content"] else "_(未提取到可见文本)_"
+            sections.append(f"# Extracted Material: {rec['file']}\n\n{body}")
+        output_text = "\n\n---\n\n".join(sections) + "\n"
+        original_len = len(output_text)
+        if args.max_chars and args.max_chars > 0 and original_len > args.max_chars:
+            output_text = (
+                output_text[: args.max_chars].rstrip()
+                + f"\n\n> [截断提示] 原文共 {original_len} 字符，已按 --max-chars={args.max_chars} 截取前段。\n"
+            )
 
     for warning in all_warnings:
         print(warning, file=sys.stderr)
 
     if args.stats:
+        total_raw = sum(r["raw_chars"] for r in records)
+        total_clean = sum(r["cleaned_chars"] for r in records)
+        pct = round(max(0.0, (total_raw - total_clean) / total_raw * 100), 1) if total_raw > 0 else 0.0
         line_count = output_text.count("\n")
         print(
-            f"[stats] 文件数: {len(args.input_files)} | 输出字符: {len(output_text)} | 输出行数: {line_count}",
+            f"[stats] 文件数: {len(records)} | 原始字符: {total_raw} | 清洗后: {total_clean} (-{pct}%) | 输出行数: {line_count}",
             file=sys.stderr,
         )
 
@@ -441,6 +588,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"已输出清洗后的课件文本至: {args.output}", file=sys.stderr)
     else:
         print(output_text, end="")
+
+    if args.fail_on_warning and any(w.startswith("警告:") for w in all_warnings):
+        return 2
     return 0
 
 

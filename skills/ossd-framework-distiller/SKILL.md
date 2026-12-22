@@ -38,7 +38,7 @@ description: >-
 1. 如果用户提供本地 `.pdf` / `.pptx` / `.docx` / `.html` / `.txt` / `.md` 文件，先运行 [scripts/extract_material.py](./scripts/extract_material.py) 清洗噪音与重复页眉页脚（支持多文件合并，如同时传入讲义与 Rubric）：
    - Windows：`python scripts/extract_material.py "path/to/notes.pdf" --stats`
    - macOS / Linux：`python3 scripts/extract_material.py "path/to/notes.pdf" --stats`
-   - 如需保存中间文本，可加 `-o cleaned_notes.md`。
+   - 进阶选项：`-o cleaned.md`（写入文件）、`--json`（输出含 SHA-256 与去噪率的 JSON 元数据）、`--strip-pattern "水印文字"`（过滤特定学校页眉水印）、`--fail-on-warning`（遇扫描件告警时返回退出码 `2`）。
 2. 若脚本提示 PDF 几乎无文字（可能是扫描件），告知用户需要 OCR 或直接上传清晰截图，不要编造缺失内容。
 3. 若输入极其冗长（如整章 40+ 页），先按单元标题/大纲拆出结构，再聚焦用户指定的小节或与 Rubric 相关的章节；若未指定，先提纯主干并标注 `[范围提示]`。
 
