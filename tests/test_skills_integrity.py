@@ -15,6 +15,7 @@ EXPECTED_SKILLS = {
     "ossd-lab-error-analyst",
     "ossd-voice-polisher",
     "ossd-rubric-pregrader",
+    "de-ai-style-editor",
 }
 
 

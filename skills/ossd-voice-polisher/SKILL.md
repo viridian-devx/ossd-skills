@@ -57,4 +57,4 @@ description: >-
 
 ## 硬性约束
 - 绝不为“绕过检测”做破坏可读性或扭曲原意的机械改写。
-- 润色后如发现论证本身缺分析或偏离 Rubric，可提示转用 `ossd-rubric-pregrader` 做整体预审。
+- 润色后如发现论证本身缺分析或偏离 Rubric，可提示转用 `ossd-rubric-pregrader` 做整体预审；如文本是中英文通用稿件且需要深度拆解“AI 味结构”（三段式排比、加粗列表汤、二分句等），可转用 `de-ai-style-editor`。
