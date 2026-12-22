@@ -1,0 +1,5 @@
+# Optional dependencies for binary document extraction (.pdf, .pptx, .docx).
+# HTML, HTM, TXT, and MD files work with the Python standard library only.
+pypdf>=4.0.0
+python-pptx>=0.6.23
+python-docx>=1.1.0
