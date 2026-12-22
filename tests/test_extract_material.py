@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT_DIR = Path(__file__).resolve().parent.parent / "scripts"
+SCRIPT_DIR = Path(__file__).resolve().parent.parent / "skills" / "ossd-framework-distiller" / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import extract_material as em  # noqa: E402
